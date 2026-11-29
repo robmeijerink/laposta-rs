@@ -1,0 +1,38 @@
+name: Dependabot auto-merge
+
+on: pull_request
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  automerge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      - name: Enable auto-merge for non-breaking updates
+        env:
+          ECOSYSTEM: ${{ steps.meta.outputs.package-ecosystem }}
+          DEPS: ${{ steps.meta.outputs.updated-dependencies-json }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Cargo treats a minor bump of a 0.x crate (0.12 -> 0.13) as breaking, and crates
+          # like reqwest appear in the public API. So for cargo only patch bumps and minor
+          # bumps of >= 1.0 crates are merged; anything else (or unknown) waits for review.
+          if [ "$ECOSYSTEM" = cargo ]; then
+            ok='.updateType == "version-update:semver-patch"
+                or (.updateType == "version-update:semver-minor"
+                    and .newVersion != "" and (.newVersion | startswith("0.") | not))'
+          else
+            ok='.updateType != "version-update:semver-major"'
+          fi
+          manual=$(jq -r "[.[] | select(($ok) | not) | .dependencyName] | join(\", \")" <<<"$DEPS")
+          if [ -n "$manual" ]; then
+            echo "Needs manual review: $manual"
+            exit 0
+          fi
+          gh pr merge --auto --squash "$PR_URL"
