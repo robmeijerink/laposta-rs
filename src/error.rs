@@ -2,6 +2,7 @@ use std::fmt;
 use std::time::Duration;
 
 use serde::Deserialize;
+use serde_json::Value;
 
 /// Result type used throughout the crate.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -52,6 +53,12 @@ impl Error {
     /// Whether the API key was missing or invalid.
     pub fn is_unauthorized(&self) -> bool {
         self.as_api().is_some_and(ApiError::is_unauthorized)
+    }
+
+    /// Whether the key is valid but may not make this request, for example a
+    /// partner key without the right for it.
+    pub fn is_forbidden(&self) -> bool {
+        self.as_api().is_some_and(ApiError::is_forbidden)
     }
 }
 
@@ -114,6 +121,10 @@ pub struct ApiError {
     pub code: Option<ErrorCode>,
     /// Name of the offending request parameter, when known.
     pub parameter: Option<String>,
+    /// Extra information, as sent by the API. For example where a label is
+    /// still in use (an object with `segments`, `campaigns` and `automations`),
+    /// or why an automation could not be started (an array of problems).
+    pub details: Option<Value>,
     /// Value of the `Retry-After` header, when present.
     pub retry_after: Option<Duration>,
 }
@@ -131,6 +142,7 @@ impl ApiError {
             message: Option<String>,
             code: Option<u16>,
             parameter: Option<String>,
+            details: Option<Value>,
         }
 
         match serde_json::from_slice::<Envelope>(body) {
@@ -143,6 +155,7 @@ impl ApiError {
                 message: error.message.unwrap_or_default(),
                 code: error.code.map(ErrorCode::from),
                 parameter: error.parameter,
+                details: error.details.filter(|d| !d.is_null()),
                 retry_after,
             },
             Err(_) => Self {
@@ -151,6 +164,7 @@ impl ApiError {
                 message: String::from_utf8_lossy(body).chars().take(500).collect(),
                 code: None,
                 parameter: None,
+                details: None,
                 retry_after,
             },
         }
@@ -166,9 +180,16 @@ impl ApiError {
         self.status == 429
     }
 
-    /// Whether the API key was missing or invalid.
+    /// Whether the API key was missing or invalid. With a partner key this
+    /// also covers an unknown, blocked or missing account.
     pub fn is_unauthorized(&self) -> bool {
         self.status == 401
+    }
+
+    /// Whether the key is valid but may not make this request, for example a
+    /// partner key without the right for it.
+    pub fn is_forbidden(&self) -> bool {
+        self.status == 403
     }
 }
 
@@ -188,8 +209,7 @@ impl fmt::Display for ApiError {
 impl std::error::Error for ApiError {}
 
 /// Category of an API error.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ErrorType {
     /// The URL or the way the API was invoked is wrong.
@@ -199,8 +219,17 @@ pub enum ErrorType {
     /// Something went wrong on the Laposta side.
     Internal,
     /// Missing or unrecognised type.
-    #[serde(other)]
     Unknown,
+    // New variants go after `Unknown`, so that its discriminant stays the same.
+    /// The key may not make this request, for example a partner key without the right for it.
+    InsufficientRights,
+}
+
+impl<'de> Deserialize<'de> for ErrorType {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Option::<String>::deserialize(d)
+            .map(|name| name.as_deref().map_or(Self::Unknown, Self::from_name))
+    }
 }
 
 impl ErrorType {
@@ -209,6 +238,7 @@ impl ErrorType {
             "invalid_request" => Self::InvalidRequest,
             "invalid_input" => Self::InvalidInput,
             "internal" => Self::Internal,
+            "insufficient_rights" => Self::InsufficientRights,
             _ => Self::Unknown,
         }
     }
@@ -324,6 +354,43 @@ mod tests {
             err.to_string(),
             "laposta api error (status 400, code 208, parameter email): Invalid email"
         );
+    }
+
+    #[test]
+    fn keeps_error_details() {
+        let body = br#"{"error":{"type":"invalid_input","message":"Label is in use","parameter":"label_id","code":999,"details":{"segments":[{"segment_id":"pDrp5KOD0z","name":"Utrecht"}],"campaigns":[],"automations":[]}}}"#;
+        let err = ApiError::from_response(400, body, None);
+        assert_eq!(err.code, Some(ErrorCode::Other));
+        let details = err.details.expect("details");
+        assert_eq!(details["segments"][0]["segment_id"], "pDrp5KOD0z");
+
+        let body = br#"{"error":{"type":"invalid_request","message":"No valid API-key provided"}}"#;
+        assert!(ApiError::from_response(401, body, None).details.is_none());
+    }
+
+    #[test]
+    fn error_type_deserializes_unknown_names_and_null() {
+        let kinds: Vec<ErrorType> = serde_json::from_str(
+            r#"["invalid_input", "insufficient_rights", "something_new", null]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            kinds,
+            [
+                ErrorType::InvalidInput,
+                ErrorType::InsufficientRights,
+                ErrorType::Unknown,
+                ErrorType::Unknown
+            ]
+        );
+    }
+
+    #[test]
+    fn insufficient_rights_is_forbidden() {
+        let body = br#"{"error":{"type":"insufficient_rights","message":"This partner key does not have the right for this call (list_create)"}}"#;
+        let err = ApiError::from_response(403, body, None);
+        assert_eq!(err.kind, ErrorType::InsufficientRights);
+        assert!(Error::from(err).is_forbidden());
     }
 
     #[test]

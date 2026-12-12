@@ -4,11 +4,11 @@ Async Rust client for the [Laposta](https://laposta.nl) email marketing API (v2)
 
 > This is an unofficial, community-maintained library. It is not affiliated with, endorsed by or supported by Laposta.
 
-It covers lists, fields, segments, members, campaigns, reports and webhooks, including bulk member sync and cursor based history. See the [Laposta API documentation](https://api.laposta.nl/doc/index.en.php) for the underlying endpoints.
+It covers lists, fields, segments, labels, members, campaigns, automations, reports and webhooks, including bulk member sync, cursor based paging and partner API keys. See the [Laposta API documentation](https://api.laposta.nl/doc/index.en.php) for the underlying endpoints.
 
 ```toml
 [dependencies]
-laposta-rs = "1.0"
+laposta-rs = "1.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -63,11 +63,40 @@ while let Some(member) = members.try_next().await? {
 }
 ```
 
-The same works for `members().history_stream` and `campaigns().history_stream`.
+The same works for `campaigns().stream`, `reports().stream`, `members().history_stream` and `campaigns().history_stream`. `CampaignQuery` can also filter on draft or sent campaigns.
+
+### Labels
+
+Labels belong to a list and are managed through `client.labels()`. Members get or lose labels by name, keeping their other labels:
+
+```rust
+use laposta_rs::{LabelColor, NewLabel, UpdateMember};
+
+client.labels().create(&list_id, &NewLabel::new("Customer").color(LabelColor::Green)).await?;
+client
+    .members()
+    .update(&list_id, &member_id, &UpdateMember::new().add_label("Customer").remove_label("Lead"))
+    .await?;
+```
+
+A label that is still used in a segment, campaign or automation is only deleted with `force_delete`; `delete` fails with code 999 and the error's `details` say where the label is used.
+
+### Partner API keys
+
+A partner key works in every account of a partner environment. List the accounts, then make requests in one of them with `with_account`, which shares the connection pool:
+
+```rust
+let partner = Client::new(partner_key);
+let accounts = partner.partner().accounts().await?;
+let client = partner.with_account(accounts[0].account_id.clone());
+let lists = client.lists().all().await?;
+```
+
+`ClientBuilder::account_id` sets the account up front. A key without the right for a request gets a 403, which `Error::is_forbidden` recognises.
 
 ### Errors
 
-Failed requests return `Error::Api` with the HTTP status, error type, code and offending parameter:
+Failed requests return `Error::Api` with the HTTP status, error type, code, offending parameter and, for some errors, `details`:
 
 ```rust
 match client.lists().get(&list_id).await {
@@ -117,8 +146,11 @@ The `examples` directory has a runnable example per part of the API:
 | `client_config` | Retries and timeouts |
 | `lists`, `fields`, `segments` | Managing lists, fields and segments |
 | `members`, `bulk_sync` | Adding, updating and bulk syncing members |
+| `labels` | Managing labels and giving them to members |
 | `pagination` | Paging by hand and with streams |
 | `campaigns`, `reports` | Creating, testing and reporting on campaigns |
+| `automations` | Listing, stopping and starting automations |
+| `partner` | Working in the accounts of a partner environment |
 | `webhooks`, `webhook_receiver` | Registering webhooks and verifying incoming requests |
 | `errors` | Handling the different kinds of errors |
 
@@ -126,9 +158,10 @@ They are configured through environment variables:
 
 | Variable | Needed by | |
 |---|---|---|
-| `LAPOSTA_API_KEY` | all examples except `webhook_receiver` | Your API key |
-| `LAPOSTA_LIST_ID` | all examples except `client_config`, `errors`, `lists`, `reports` and `webhook_receiver` | The id of an existing list to work in |
+| `LAPOSTA_API_KEY` | all examples except `partner` and `webhook_receiver` | Your API key |
+| `LAPOSTA_LIST_ID` | all examples except `automations`, `client_config`, `errors`, `lists`, `partner`, `reports` and `webhook_receiver` | The id of an existing list to work in |
 | `LAPOSTA_SENDER_EMAIL` | `campaigns` | An approved sender address; the example sends a test mail to it |
+| `LAPOSTA_PARTNER_KEY` | `partner` | A partner API key |
 
 Run one with your credentials, for example:
 
@@ -172,7 +205,7 @@ The unit and integration tests run against a mock server. To exercise the real A
 LAPOSTA_API_KEY=... cargo test --test live -- --ignored
 ```
 
-The live tests also read a `.env` file in the project root: copy `.env.example` to `.env` and fill it in. Variables that are already set in your environment win over the file. The crate itself never reads `.env`.
+They create their own lists and delete them again, only read campaigns, reports and automations, and skip the bulk sync step when bulk requests are not enabled for your account. The live tests also read a `.env` file in the project root: copy `.env.example` to `.env` and fill it in. Variables that are already set in your environment win over the file. The crate itself never reads `.env`.
 
 ## License
 

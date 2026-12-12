@@ -1,0 +1,18 @@
+{
+    "data": [
+        {
+            "automation": {
+                "account_id": "wFiUS4HL4e",
+                "automation_id": "pdq4k7wqcm",
+                "name": "Welkomstreeks",
+                "status": "active",
+                "started": 1284,
+                "timezone": "Europe/Amsterdam",
+                "created": "2026-03-02 10:14:51",
+                "created_iso": "2026-03-02T10:14:51+01:00",
+                "modified": "2026-10-28 16:02:07",
+                "modified_iso": "2026-10-28T16:02:07+01:00"
+            }
+        }
+    ]
+}

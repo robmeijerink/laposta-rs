@@ -154,6 +154,10 @@ pub struct NewMember {
     custom_fields: Map<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     user_agent: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    add_labels: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    remove_labels: Vec<String>,
     #[serde(skip_serializing_if = "MemberOptions::is_empty")]
     options: MemberOptions,
 }
@@ -171,6 +175,8 @@ impl NewMember {
             source_url: None,
             custom_fields: Map::new(),
             user_agent: None,
+            add_labels: Vec::new(),
+            remove_labels: Vec::new(),
             options: MemberOptions::default(),
         }
     }
@@ -184,6 +190,24 @@ impl NewMember {
     /// Sets a custom field value. Mandatory fields of the list must be supplied.
     pub fn custom_field(mut self, name: impl Into<String>, value: impl Into<Value>) -> Self {
         self.custom_fields.insert(name.into(), value.into());
+        self
+    }
+
+    /// Gives the member a label of the list, keeping the labels it already has.
+    ///
+    /// Names are matched regardless of case. A name that is not a label of the
+    /// list fails with code 203; create it first with
+    /// [`Labels::create`](crate::labels::Labels::create). Cannot be combined
+    /// with setting the labels field through [`custom_field`](Self::custom_field).
+    pub fn add_label(mut self, name: impl Into<String>) -> Self {
+        self.add_labels.push(name.into());
+        self
+    }
+
+    /// Takes a label away, keeping the member's other labels. Useful together
+    /// with [`upsert`](Self::upsert).
+    pub fn remove_label(mut self, name: impl Into<String>) -> Self {
+        self.remove_labels.push(name.into());
         self
     }
 
@@ -234,6 +258,10 @@ pub struct UpdateMember {
     state: Option<WritableMemberState>,
     #[serde(skip_serializing_if = "Map::is_empty")]
     custom_fields: Map<String, Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    add_labels: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    remove_labels: Vec<String>,
 }
 
 impl UpdateMember {
@@ -257,6 +285,22 @@ impl UpdateMember {
     /// Sets a custom field value. An empty array clears a multiple-choice or labels field.
     pub fn custom_field(mut self, name: impl Into<String>, value: impl Into<Value>) -> Self {
         self.custom_fields.insert(name.into(), value.into());
+        self
+    }
+
+    /// Gives the member a label of the list, keeping the labels it already has.
+    ///
+    /// Names are matched regardless of case. A name that is not a label of the
+    /// list fails with code 203. Cannot be combined with setting the labels
+    /// field through [`custom_field`](Self::custom_field).
+    pub fn add_label(mut self, name: impl Into<String>) -> Self {
+        self.add_labels.push(name.into());
+        self
+    }
+
+    /// Takes a label away, keeping the member's other labels.
+    pub fn remove_label(mut self, name: impl Into<String>) -> Self {
+        self.remove_labels.push(name.into());
         self
     }
 }

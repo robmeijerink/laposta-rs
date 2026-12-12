@@ -9,14 +9,18 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use url::Url;
 
+use crate::automations::Automations;
 use crate::campaigns::Campaigns;
 use crate::error::{ApiError, Error, Result};
 use crate::fields::Fields;
 use crate::form;
+use crate::labels::Labels;
 use crate::lists::Lists;
 use crate::members::Members;
+use crate::partner::Partner;
 use crate::reports::Reports;
 use crate::segments::Segments;
+use crate::types::AccountId;
 use crate::webhooks::Webhooks;
 
 const DEFAULT_BASE_URL: &str = "https://api.laposta.nl/v2/";
@@ -36,6 +40,7 @@ pub struct Client {
 struct Inner {
     http: reqwest::Client,
     api_key: String,
+    account_id: Option<AccountId>,
     base_url: Url,
     max_retries: u32,
     timeout: Duration,
@@ -45,6 +50,7 @@ impl fmt::Debug for Client {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Client")
             .field("base_url", &self.inner.base_url.as_str())
+            .field("account_id", &self.inner.account_id)
             .field("max_retries", &self.inner.max_retries)
             .finish_non_exhaustive()
     }
@@ -104,8 +110,72 @@ impl Client {
         Webhooks::new(self)
     }
 
+    /// Operations on the labels of a list.
+    pub fn labels(&self) -> Labels<'_> {
+        Labels::new(self)
+    }
+
+    /// Operations on automations.
+    pub fn automations(&self) -> Automations<'_> {
+        Automations::new(self)
+    }
+
+    /// Partner operations, for a partner API key.
+    pub fn partner(&self) -> Partner<'_> {
+        Partner::new(self)
+    }
+
+    /// Returns a client that makes its requests in the given account of a
+    /// partner environment. Only works with a partner API key.
+    ///
+    /// The new client shares the connection pool and settings of this one.
+    /// Get the account ids with [`Partner::accounts`].
+    #[must_use]
+    pub fn with_account(&self, account_id: impl Into<AccountId>) -> Self {
+        let inner = &self.inner;
+        Self {
+            inner: Arc::new(Inner {
+                http: inner.http.clone(),
+                api_key: inner.api_key.clone(),
+                account_id: Some(account_id.into()).filter(|id| !id.as_str().is_empty()),
+                base_url: inner.base_url.clone(),
+                max_retries: inner.max_retries,
+                timeout: inner.timeout,
+            }),
+        }
+    }
+
+    /// The partner account this client works in, if any.
+    pub fn account_id(&self) -> Option<&AccountId> {
+        self.inner.account_id.as_ref()
+    }
+
     pub(crate) async fn send(
         &self,
+        method: Method,
+        segments: &[&str],
+        query: &Query,
+        body: Body,
+    ) -> Result<Value> {
+        let password = self.inner.account_id.as_ref().map_or("", AccountId::as_str);
+        self.send_as(password, method, segments, query, body).await
+    }
+
+    /// Sends a request with an empty Basic auth password, also on a client
+    /// that works in a partner account.
+    pub(crate) async fn send_without_account(
+        &self,
+        method: Method,
+        segments: &[&str],
+        query: &Query,
+        body: Body,
+    ) -> Result<Value> {
+        self.send_as("", method, segments, query, body).await
+    }
+
+    async fn send_as(
+        &self,
+        password: &str,
         method: Method,
         segments: &[&str],
         query: &Query,
@@ -118,7 +188,7 @@ impl Client {
                 .inner
                 .http
                 .request(method.clone(), url.clone())
-                .basic_auth(&self.inner.api_key, Some(""))
+                .basic_auth(&self.inner.api_key, Some(password))
                 .timeout(self.inner.timeout)
                 .header(
                     USER_AGENT,
@@ -196,6 +266,7 @@ impl Client {
 #[derive(Default)]
 pub struct ClientBuilder {
     api_key: Option<String>,
+    account_id: Option<AccountId>,
     base_url: Option<String>,
     http: Option<reqwest::Client>,
     max_retries: u32,
@@ -206,6 +277,7 @@ impl fmt::Debug for ClientBuilder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ClientBuilder")
             .field("base_url", &self.base_url)
+            .field("account_id", &self.account_id)
             .field("max_retries", &self.max_retries)
             .finish_non_exhaustive()
     }
@@ -215,6 +287,13 @@ impl ClientBuilder {
     /// Sets the API key. Required.
     pub fn api_key(mut self, api_key: impl Into<String>) -> Self {
         self.api_key = Some(api_key.into());
+        self
+    }
+
+    /// Makes requests in this account of a partner environment. Only works with
+    /// a partner API key; see [`Client::with_account`] to switch accounts later.
+    pub fn account_id(mut self, account_id: impl Into<AccountId>) -> Self {
+        self.account_id = Some(account_id.into());
         self
     }
 
@@ -286,6 +365,7 @@ impl ClientBuilder {
             inner: Arc::new(Inner {
                 http,
                 api_key,
+                account_id: self.account_id.filter(|id| !id.as_str().is_empty()),
                 base_url,
                 max_retries: self.max_retries,
                 timeout: self.timeout.unwrap_or(DEFAULT_TIMEOUT),

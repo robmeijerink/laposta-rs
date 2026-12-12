@@ -82,9 +82,49 @@ id_type!(
 );
 
 id_type!(
+    /// Identifier of an automation.
+    AutomationId
+);
+
+id_type!(
     /// Opaque cursor returned by a paginated endpoint.
     Cursor
 );
+
+/// Identifier of a label: a number that stays the same when the label is renamed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub struct LabelId(u64);
+
+impl<'de> Deserialize<'de> for LabelId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        crate::serde_util::u64_or_string(d).map(Self)
+    }
+}
+
+impl LabelId {
+    /// Wraps a label id as returned by the API.
+    pub fn new(id: u64) -> Self {
+        Self(id)
+    }
+
+    /// The id as a number.
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for LabelId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl From<u64> for LabelId {
+    fn from(id: u64) -> Self {
+        Self(id)
+    }
+}
 
 /// An email address that passed a basic sanity check.
 ///

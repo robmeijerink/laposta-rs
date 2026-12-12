@@ -1,0 +1,15 @@
+{
+    "label": {
+        "label_id": 12,
+        "list_id": "BaImMu3JZA",
+        "name": "Customer",
+        "color": "green",
+        "members": {
+            "active": 312
+        },
+        "timezone": "Europe/Amsterdam",
+        "created": "2026-08-12 10:15:00",
+        "created_iso": "2026-08-12T10:15:00+02:00",
+        "state": "active"
+    }
+}

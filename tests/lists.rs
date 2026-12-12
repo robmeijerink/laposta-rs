@@ -98,7 +98,8 @@ async fn sync_members_sends_json_and_decodes_report() {
             "actions": ["add", "update"],
             "members": [
                 {"email": "member3@example.org", "custom_fields": {"my_required_field": "value"}},
-                {"member_id": "9978ydioiZ", "state": "unsubscribed"}
+                {"member_id": "9978ydioiZ", "state": "unsubscribed"},
+                {"email": "member4@example.org", "add_labels": ["Customer"], "remove_labels": ["Lead"]}
             ]
         })))
         .respond_with(respond("sync_result"))
@@ -116,6 +117,11 @@ async fn sync_members_sends_json_and_decodes_report() {
         .member(
             SyncMember::existing(laposta_rs::MemberId::new("9978ydioiZ"))
                 .state(laposta_rs::WritableMemberState::Unsubscribed),
+        )
+        .member(
+            SyncMember::new(Email::parse("member4@example.org").unwrap())
+                .add_label("Customer")
+                .remove_label("Lead"),
         );
     let result = client
         .lists()

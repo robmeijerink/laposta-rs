@@ -1,6 +1,7 @@
 //! Campaigns: creating, filling, scheduling and sending.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use futures_util::stream::BoxStream;
 use reqwest::Method;
@@ -10,7 +11,7 @@ use serde_json::{Value, json};
 use crate::client::{Body, Client, Query, decode, decode_list, decode_root};
 use crate::error::{Error, Result};
 use crate::history::{Event, History, HistoryQuery};
-use crate::pagination;
+use crate::pagination::{self, Page, decode_page};
 use crate::serde_util::map_or_empty_array;
 use crate::types::{AccountId, CampaignId, Cursor, Email, Limit, ListId, SegmentId, Timestamp};
 
@@ -342,6 +343,68 @@ pub struct ContentReport {
     pub images: Value,
 }
 
+/// Filters and paging for listing campaigns.
+///
+/// Without a [`limit`](Self::limit) or [`cursor`](Self::cursor) the API
+/// returns every matching campaign in one response.
+#[derive(Debug, Clone, Default)]
+pub struct CampaignQuery {
+    status: Option<CampaignStatus>,
+    limit: Option<Limit>,
+    cursor: Option<Cursor>,
+}
+
+impl CampaignQuery {
+    /// Creates a query without filters.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Only campaigns with this status.
+    pub fn status(mut self, status: CampaignStatus) -> Self {
+        self.status = Some(status);
+        self
+    }
+
+    /// Page size. Enables paging.
+    pub fn limit(mut self, limit: Limit) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// Continues after the given cursor. Enables paging.
+    pub fn cursor(mut self, cursor: Cursor) -> Self {
+        self.cursor = Some(cursor);
+        self
+    }
+
+    fn to_query(&self) -> Query {
+        Query::new()
+            .with_opt("status", self.status)
+            .with_opt("limit", self.limit)
+            .with_opt("cursor", self.cursor.as_ref())
+    }
+}
+
+/// Status campaigns can be filtered on when listing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CampaignStatus {
+    /// Not sent yet, including scheduled campaigns.
+    Draft,
+    /// Being sent or sent.
+    Sent,
+}
+
+impl fmt::Display for CampaignStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Draft => "draft",
+            Self::Sent => "sent",
+        })
+    }
+}
+
 /// Operations on campaigns, obtained from [`Client::campaigns`].
 #[derive(Debug, Clone, Copy)]
 pub struct Campaigns<'a> {
@@ -399,6 +462,27 @@ impl<'a> Campaigns<'a> {
             .send(Method::GET, &["campaign"], &Query::new(), Body::None)
             .await?;
         decode_list(response, "campaign")
+    }
+
+    /// Fetches one page of campaigns, or all of them when the query does not enable paging.
+    pub async fn list(&self, query: &CampaignQuery) -> Result<Page<Campaign>> {
+        let response = self
+            .client
+            .send(Method::GET, &["campaign"], &query.to_query(), Body::None)
+            .await?;
+        decode_page(response, "campaign")
+    }
+
+    /// Streams all matching campaigns, fetching pages of up to 1000 as needed.
+    pub fn stream(&self, query: CampaignQuery) -> BoxStream<'static, Result<Campaign>> {
+        let client = self.client.clone();
+        pagination::items(move |cursor| {
+            let client = client.clone();
+            let mut query = query.clone();
+            query.cursor = cursor;
+            query.limit.get_or_insert_with(Limit::default);
+            async move { Campaigns::new(&client).list(&query).await }
+        })
     }
 
     /// Updates a campaign.

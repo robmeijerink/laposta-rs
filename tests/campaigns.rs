@@ -3,11 +3,11 @@ mod common;
 use common::{respond, setup};
 use futures::TryStreamExt;
 use laposta_rs::{
-    Audience, CampaignContent, CampaignId, Email, HistoryQuery, ListId, NewCampaign, SegmentId,
-    Sender, Timestamp, UpdateCampaign,
+    Audience, CampaignContent, CampaignId, CampaignQuery, CampaignStatus, Email, HistoryQuery,
+    Limit, ListId, NewCampaign, SegmentId, Sender, Timestamp, UpdateCampaign,
 };
-use wiremock::Mock;
-use wiremock::matchers::{body_string, method, path, query_param};
+use wiremock::matchers::{body_string, method, path, query_param, query_param_is_missing};
+use wiremock::{Mock, ResponseTemplate};
 
 fn id() -> CampaignId {
     CampaignId::new("pbrqulw2tc")
@@ -231,4 +231,87 @@ async fn campaign_without_audiences_or_screenshots_accepts_empty_arrays() {
     let campaign = client.campaigns().get(&id()).await.unwrap();
     assert!(campaign.list_ids.is_empty());
     assert!(campaign.screenshot.unwrap_or_default().is_empty());
+}
+
+fn campaign_page(id: &str, next: Option<&str>) -> ResponseTemplate {
+    let pagination = match next {
+        Some(cursor) => format!(r#"{{"limit":1000,"has_more":true,"next_cursor":"{cursor}"}}"#),
+        None => r#"{"limit":1000,"has_more":false,"next_cursor":null}"#.to_owned(),
+    };
+    ResponseTemplate::new(200).set_body_string(format!(
+        r#"{{"data":[{{"campaign":{{"campaign_id":"{id}","name":"N","subject":"S","from":{{"name":"N","email":"n@example.net"}},"list_ids":[]}}}}],"pagination":{pagination}}}"#
+    ))
+}
+
+#[tokio::test]
+async fn list_filters_on_status_without_paging() {
+    let (server, client) = setup().await;
+    Mock::given(method("GET"))
+        .and(path("/v2/campaign"))
+        .and(query_param("status", "sent"))
+        .and(query_param_is_missing("limit"))
+        .and(query_param_is_missing("cursor"))
+        .respond_with(respond("campaigns"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let page = client
+        .campaigns()
+        .list(&CampaignQuery::new().status(CampaignStatus::Sent))
+        .await
+        .unwrap();
+    assert_eq!(page.data.len(), 1);
+    assert!(page.pagination.is_none());
+    assert!(page.next_cursor().is_none());
+}
+
+#[tokio::test]
+async fn stream_follows_campaign_cursors() {
+    let (server, client) = setup().await;
+    Mock::given(method("GET"))
+        .and(path("/v2/campaign"))
+        .and(query_param("status", "draft"))
+        .and(query_param("limit", "1000"))
+        .and(query_param_is_missing("cursor"))
+        .respond_with(campaign_page("c1", Some("next1")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/campaign"))
+        .and(query_param("status", "draft"))
+        .and(query_param("cursor", "next1"))
+        .respond_with(campaign_page("c2", None))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let ids: Vec<String> = client
+        .campaigns()
+        .stream(CampaignQuery::new().status(CampaignStatus::Draft))
+        .map_ok(|c| c.campaign_id.to_string())
+        .try_collect()
+        .await
+        .unwrap();
+    assert_eq!(ids, ["c1", "c2"]);
+}
+
+#[tokio::test]
+async fn list_sends_the_page_size() {
+    let (server, client) = setup().await;
+    Mock::given(method("GET"))
+        .and(path("/v2/campaign"))
+        .and(query_param("limit", "50"))
+        .respond_with(campaign_page("c1", Some("next1")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let page = client
+        .campaigns()
+        .list(&CampaignQuery::new().limit(Limit::new(50).unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(page.next_cursor().map(|c| c.as_str()), Some("next1"));
 }

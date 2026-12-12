@@ -346,3 +346,51 @@ async fn ipv6_addresses_are_accepted() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn labels_are_added_and_removed_by_name() {
+    let (server, client) = setup().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/member"))
+        .and(body_string(
+            "add_labels%5B%5D=Customer&add_labels%5B%5D=Klant%2C+zakelijk&email=maartje%40example.net&ip=198.51.100.10&list_id=BaImMu3JZA&options%5Bupsert%5D=true&remove_labels%5B%5D=Lead",
+        ))
+        .respond_with(respond("member"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v2/member/9978ydioiZ"))
+        .and(body_string(
+            "list_id=BaImMu3JZA&remove_labels%5B%5D=Customer",
+        ))
+        .respond_with(respond("member"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    client
+        .members()
+        .create(
+            &list_id(),
+            &NewMember::new(
+                Email::parse("maartje@example.net").unwrap(),
+                std::net::Ipv4Addr::new(198, 51, 100, 10),
+            )
+            .add_label("Customer")
+            .add_label("Klant, zakelijk")
+            .remove_label("Lead")
+            .upsert(true),
+        )
+        .await
+        .unwrap();
+    client
+        .members()
+        .update(
+            &list_id(),
+            &MemberId::new("9978ydioiZ"),
+            &UpdateMember::new().remove_label("Customer"),
+        )
+        .await
+        .unwrap();
+}

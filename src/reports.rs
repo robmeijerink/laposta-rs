@@ -1,12 +1,14 @@
 //! Campaign results.
 
+use futures_util::stream::BoxStream;
 use reqwest::Method;
 use serde::Deserialize;
 
 use crate::client::{Body, Client, Query, decode, decode_list};
 use crate::error::Result;
+use crate::pagination::{self, Page, decode_page};
 use crate::serde_util::{f64_or_string, u64_or_string};
-use crate::types::{AccountId, CampaignId};
+use crate::types::{AccountId, CampaignId, Cursor, Limit};
 
 /// Results of a sent campaign.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -55,6 +57,41 @@ pub struct Report {
     pub clicked_ratio: f64,
 }
 
+/// Paging for listing reports.
+///
+/// Without a [`limit`](Self::limit) or [`cursor`](Self::cursor) the API
+/// returns every report in one response.
+#[derive(Debug, Clone, Default)]
+pub struct ReportQuery {
+    limit: Option<Limit>,
+    cursor: Option<Cursor>,
+}
+
+impl ReportQuery {
+    /// Creates a query.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Page size. Enables paging.
+    pub fn limit(mut self, limit: Limit) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// Continues after the given cursor. Enables paging.
+    pub fn cursor(mut self, cursor: Cursor) -> Self {
+        self.cursor = Some(cursor);
+        self
+    }
+
+    fn to_query(&self) -> Query {
+        Query::new()
+            .with_opt("limit", self.limit)
+            .with_opt("cursor", self.cursor.as_ref())
+    }
+}
+
 /// Campaign reports, obtained from [`Client::reports`].
 #[derive(Debug, Clone, Copy)]
 pub struct Reports<'a> {
@@ -87,5 +124,26 @@ impl<'a> Reports<'a> {
             .send(Method::GET, &["report"], &Query::new(), Body::None)
             .await?;
         decode_list(response, "report")
+    }
+
+    /// Fetches one page of reports, or all of them when the query does not enable paging.
+    pub async fn list(&self, query: &ReportQuery) -> Result<Page<Report>> {
+        let response = self
+            .client
+            .send(Method::GET, &["report"], &query.to_query(), Body::None)
+            .await?;
+        decode_page(response, "report")
+    }
+
+    /// Streams all reports, fetching pages of up to 1000 as needed.
+    pub fn stream(&self, query: ReportQuery) -> BoxStream<'static, Result<Report>> {
+        let client = self.client.clone();
+        pagination::items(move |cursor| {
+            let client = client.clone();
+            let mut query = query.clone();
+            query.cursor = cursor;
+            query.limit.get_or_insert_with(Limit::default);
+            async move { Reports::new(&client).list(&query).await }
+        })
     }
 }

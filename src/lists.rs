@@ -200,6 +200,10 @@ pub struct SyncMember {
     custom_fields: serde_json::Map<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_url: Option<url::Url>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    add_labels: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    remove_labels: Vec<String>,
 }
 
 impl SyncMember {
@@ -211,6 +215,8 @@ impl SyncMember {
             state: None,
             custom_fields: serde_json::Map::new(),
             source_url: None,
+            add_labels: Vec::new(),
+            remove_labels: Vec::new(),
         }
     }
 
@@ -222,6 +228,8 @@ impl SyncMember {
             state: None,
             custom_fields: serde_json::Map::new(),
             source_url: None,
+            add_labels: Vec::new(),
+            remove_labels: Vec::new(),
         }
     }
 
@@ -246,6 +254,24 @@ impl SyncMember {
     /// Sets the URL the member signed up on.
     pub fn source_url(mut self, url: url::Url) -> Self {
         self.source_url = Some(url);
+        self
+    }
+
+    /// Gives the member a label, keeping the labels it already has.
+    ///
+    /// Unlike [`NewMember::add_label`](crate::NewMember::add_label), a name
+    /// that is not a label of the list yet is created, as with an import in
+    /// the application. Cannot be combined with setting the labels field
+    /// through [`custom_field`](Self::custom_field).
+    pub fn add_label(mut self, name: impl Into<String>) -> Self {
+        self.add_labels.push(name.into());
+        self
+    }
+
+    /// Takes a label away, keeping the member's other labels. A name that is
+    /// not a label of the list ends up in the errors with code 203.
+    pub fn remove_label(mut self, name: impl Into<String>) -> Self {
+        self.remove_labels.push(name.into());
         self
     }
 }
